@@ -1,5 +1,5 @@
 ---
-- name: Install kubernetes dependancies
+- name: Install Kubernetes dependencies
   apt:
     name: "{{ kubernetes_apt_packages }}"
     state: latest
@@ -9,25 +9,79 @@
     path: "{{ kubectl_install_location }}"
   register: kubectl_present
 
-- name: Get latest kubectl version
-  uri:
-    url: https://dl.k8s.io/release/stable.txt
-    return_content: true
-  register: kubectl_version
+- name: Install kubectl when missing
+  when: not kubectl_present.stat.exists
+  block:
+    - name: Get the stable kubectl version
+      ansible.builtin.uri:
+        url: https://dl.k8s.io/release/stable.txt
+        return_content: true
+      register: kubectl_version
+      check_mode: false
 
-- name: Install from downloads
-  uri:
-    url: "{{ item.url }}"
-    dest: "{{ item.dest }}"
-    mode: "0755"
-    creates: "{{ item.dest }}"
-  with_items:
-    - url: "https://dl.k8s.io/release/{{ kubectl_version.content }}/bin/linux/amd64/kubectl"
-      dest: "{{ kubectl_install_location }}"
-    - url: https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
-      dest: "{{ yq_install_location }}"
-    - url: https://github.com/genuinetools/amicontained/releases/download/v0.4.9/amicontained-linux-amd64
-      dest: "{{ amicontained_install_location }}"
+    - name: Download and verify kubectl
+      ansible.builtin.get_url:
+        url: "{{ kubectl_download_url }}"
+        checksum: "sha256:{{ kubectl_download_url }}.sha256"
+        dest: "{{ kubectl_install_location }}"
+        mode: '0755'
+      vars:
+        kubectl_download_url: "https://dl.k8s.io/release/{{ kubectl_version.content | trim }}/bin/linux/{{ kubernetes_release_architectures[ansible_facts.architecture].linux }}/kubectl"
+
+- name: Install yq
+  ansible.builtin.uri:
+    url: "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_{{ kubernetes_release_architectures[ansible_facts.architecture].linux }}"
+    dest: "{{ yq_install_location }}"
+    mode: '0755'
+    creates: "{{ yq_install_location }}"
+
+- name: Build and install amicontained on AMD64
+  when: ansible_facts.architecture == 'x86_64'
+  block:
+    - name: Install Go for the amicontained build
+      ansible.builtin.apt:
+        name: golang-go
+        state: present
+
+    - name: Check out the amicontained release
+      ansible.builtin.git:
+        repo: https://github.com/genuinetools/amicontained.git
+        dest: "{{ amicontained_source_dir }}"
+        version: "{{ amicontained_version }}"
+
+    - name: Build amicontained from vendored dependencies
+      ansible.builtin.command:
+        argv:
+          - make
+          - static
+        chdir: "{{ amicontained_source_dir }}"
+        creates: "{{ amicontained_source_dir }}/amicontained"
+      environment:
+        GOOS: linux
+        GOARCH: amd64
+        GOFLAGS: -mod=vendor
+
+    - name: Install the locally built amicontained binary
+      ansible.builtin.copy:
+        src: "{{ amicontained_source_dir }}/amicontained"
+        dest: "{{ amicontained_install_location }}"
+        remote_src: true
+        owner: root
+        group: root
+        mode: '0755'
+
+# v0.4.9 references syscall constants that are unavailable on Linux ARM64.
+- name: Install the latest published native amicontained binary on ARM64
+  ansible.builtin.get_url:
+    url: "{{ amicontained_arm64_url }}"
+    checksum: "{{ amicontained_arm64_checksum }}"
+    dest: "{{ amicontained_install_location }}"
+    owner: root
+    group: root
+    mode: '0755'
+  vars:
+    amicontained_arm64_url: "https://github.com/genuinetools/amicontained/releases/download/{{ amicontained_arm64_version }}/amicontained-linux-arm64"
+  when: ansible_facts.architecture == 'aarch64'
 
 - name: Install from downloads - archived
   unarchive:
@@ -38,20 +92,21 @@
     mode: "0755"
     creates: "{{ item.dest }}"
   with_items:
-    - url: https://github.com/FairwindsOps/rbac-lookup/releases/download/v0.10.1/rbac-lookup_0.10.1_Linux_x86_64.tar.gz
+    - url: "https://github.com/FairwindsOps/rbac-lookup/releases/download/v0.10.1/rbac-lookup_0.10.1_Linux_{{ kubernetes_release_architectures[ansible_facts.architecture].archive }}.tar.gz"
       include:
         - rbac-lookup
       dest: "{{ rbac_lookup_install_location }}"
-    - url: https://github.com/aquasecurity/kubectl-who-can/releases/download/v0.4.0/kubectl-who-can_linux_x86_64.tar.gz
+    - url: "https://github.com/aquasecurity/kubectl-who-can/releases/download/v0.4.0/kubectl-who-can_linux_{{ kubernetes_release_architectures[ansible_facts.architecture].archive }}.tar.gz"
       include:
         - kubectl-who-can
       dest: "{{ kubectl_who_can_install_location }}"
 
-- name: Pull docker images
-  docker_image:
+- name: Pull Kubernetes Docker images
+  community.docker.docker_image_pull:
     name: "{{ item }}"
-    source: pull
+    pull: not_present
   loop: "{{ kubernetes_docker_images }}"
+  when: item != 'skybound/net-utils' or ansible_facts.architecture == 'x86_64'
 
 - name: Create auger clone dir
   file:
@@ -67,7 +122,10 @@
 - name: Build auger
   command:
     chdir: /opt/auger
-    cmd: make release
+    argv:
+      - make
+      - release
+      - "GOARCH={{ kubernetes_release_architectures[ansible_facts.architecture].linux }}"
     creates: /opt/auger/build/auger
 
 - name: Link auger to install dir
@@ -77,21 +135,30 @@
     mode: "0755"
     state: hard
 
-- name: Download etcdctl
-  unarchive:
-    src: https://github.com/etcd-io/etcd/releases/download/v3.4.27/etcd-v3.4.27-linux-amd64.tar.gz 
+- name: Download and verify the etcd release archive
+  ansible.builtin.get_url:
+    url: "{{ etcd_release_url }}/{{ etcd_release_name }}.tar.gz"
+    checksum: "sha256:{{ etcd_release_url }}/SHA256SUMS"
+    dest: "/opt/{{ etcd_release_name }}.tar.gz"
+    mode: '0644'
+
+- name: Extract etcdctl from the release archive
+  ansible.builtin.unarchive:
+    src: "/opt/{{ etcd_release_name }}.tar.gz"
     remote_src: true
     include:
-      - etcd-v3.4.27-linux-amd64/etcdctl
+      - "{{ etcd_release_name }}/etcdctl"
     dest: /opt/
-    creates: /opt/etcd-v3.4.27-linux-amd64/etcdctl
+    creates: "/opt/{{ etcd_release_name }}/etcdctl"
 
-- name: Link etcdctl to install dir
-  file:
-    src: /opt/etcd-v3.4.27-linux-amd64/etcdctl
+- name: Install the etcdctl binary
+  ansible.builtin.copy:
+    src: "/opt/{{ etcd_release_name }}/etcdctl"
     dest: "{{ etcdctl_install_location }}"
-    mode: "0755"
-    state: hard
+    remote_src: true
+    owner: root
+    group: root
+    mode: '0755'
 
 - name: Install tools from GitHub
   ansible.builtin.pip:
@@ -112,7 +179,7 @@
 
 - name: Download and install KubeHound
   ansible.builtin.get_url:
-    url: https://github.com/DataDog/KubeHound/releases/latest/download/kubehound-Linux-x86_64
+    url: "https://github.com/DataDog/KubeHound/releases/latest/download/kubehound-Linux-{{ ansible_facts.architecture }}"
     dest: "{{ kubehound_install_location }}"
     mode: '0755'
 

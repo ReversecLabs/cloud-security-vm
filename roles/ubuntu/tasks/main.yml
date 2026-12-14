@@ -1,51 +1,69 @@
 ---
+- name: Remove the previous Docker repository entry
+  ansible.builtin.lineinfile:
+    path: /etc/apt/sources.list.d/download_docker_com_linux_ubuntu.list
+    regexp: '^deb\s+https://download\.docker\.com/linux/ubuntu\s+\S+\s+stable\s*$'
+    state: absent
+
 - name: Upgrade packages
-  apt:
+  ansible.builtin.apt:
     update_cache: true
     name: "*"
     state: latest
 
 - name: Install apt requirements
-  apt:
-    name: "{{ packages }}"
+  ansible.builtin.apt:
+    name: "{{ packages | union(['python3-debian']) }}"
     state: latest
 
-- name: Add docker apt key
-  apt_key:
-    url: https://download.docker.com/linux/ubuntu/gpg
-    state: present
+- name: Configure the Docker APT repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    uris: https://download.docker.com/linux/ubuntu
+    suites: "{{ ansible_facts.distribution_release }}"
+    components: stable
+    signed_by: https://download.docker.com/linux/ubuntu/gpg
 
-- name: Add docker apt repos
-  apt_repository:
-    repo: "deb https://download.docker.com/linux/ubuntu {{ ansible_distribution_release }} stable"
-    state: present
-
-- name: Install docker
-  apt:
+- name: Install Docker
+  ansible.builtin.apt:
     update_cache: true
-    name: "{{ item }}"
+    name:
+      - docker-ce
+      - docker-ce-cli
+      - containerd.io
+      - docker-buildx-plugin
+      - docker-compose-plugin
     state: latest
-  loop:
-    - docker-ce
-    - docker-ce-cli
-    - containerd.io
-    - docker-buildx-plugin
-    - docker-compose-plugin
 
-- name: Clone iodine
-  git:
-    repo: "https://github.com/yarrick/iodine"
-    dest: /opt/iodine
+- name: Start and enable Docker
+  ansible.builtin.service:
+    name: docker
+    state: started
+    enabled: true
 
-- name: Build iodine
-  command:
-    chdir: /opt/iodine
-    cmd: make
-    creates: /opt/iodine/bin/iodine
+- name: Install iodine
+  ansible.builtin.apt:
+    name: iodine
+    state: present
 
-- name: Link iodine to install dir
-  file:
-    src: /opt/iodine/bin/iodine
-    dest: "{{ iodine_install_location }}"
-    mode: "0755"
-    state: hard
+- name: Set up the iodine command on the configured path
+  when: iodine_install_location != '/usr/sbin/iodine'
+  block:
+    - name: Check for the old iodine hard link
+      ansible.builtin.command:
+        argv:
+          - test
+          - "{{ iodine_install_location }}"
+          - "-ef"
+          - /opt/iodine/bin/iodine
+      register: iodine_legacy_link
+      changed_when: false
+      failed_when: iodine_legacy_link.rc not in [0, 1]
+      check_mode: false
+
+    - name: Link the packaged iodine command
+      ansible.builtin.file:
+        src: /usr/sbin/iodine
+        dest: "{{ iodine_install_location }}"
+        state: link
+        force: "{{ iodine_legacy_link.rc == 0 }}"

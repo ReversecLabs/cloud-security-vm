@@ -1,69 +1,89 @@
-- name: Ensure apt prerequisites are in place
-  apt:
+- name: Remove the previous Azure CLI repository entry
+  ansible.builtin.lineinfile:
+    path: /etc/apt/sources.list.d/packages_microsoft_com_repos_azure_cli.list
+    regexp: '^deb\s+\[arch=amd64\]\s+https://packages\.microsoft\.com/repos/azure-cli/\s+\S+\s+main\s*$'
+    state: absent
+
+- name: Install Azure role prerequisites
+  ansible.builtin.apt:
     name:
       - ca-certificates
-      - curl 
-      - apt-transport-https 
-      - lsb-release
-      - gnupg
-      - xz-utils
-    state: present
-    update_cache: yes
-
-- name: Require unzip
-  apt:
-    name: unzip
-    state: latest
-
-- name: Add Microsoft Apt Key
-  apt_key:
-    url: https://packages.microsoft.com/keys/microsoft.asc
+      - python3-debian
+      - unzip
     state: present
 
-- name: Add azure CLI apt repository
-  apt_repository:
-    repo: "deb [arch=amd64] https://packages.microsoft.com/repos/azure-cli/ {{ ansible_distribution_release|lower }} main"
-    state: present
+- name: Configure the Azure CLI APT repository
+  ansible.builtin.deb822_repository:
+    name: azure-cli
+    uris: https://packages.microsoft.com/repos/azure-cli/
+    suites: "{{ ansible_facts.distribution_release }}"
+    components: main
+    signed_by: https://packages.microsoft.com/keys/microsoft.asc
 
-- name: Add Azure CLI
-  apt:
+- name: Install Azure CLI
+  ansible.builtin.apt:
     name: azure-cli
     state: present
-    update_cache: yes
+    update_cache: true
+
+- name: Create the AzureHound extraction directory
+  ansible.builtin.file:
+    path: /opt/azurehound
+    state: directory
+    mode: '0755'
 
 - name: Download AzureHound
-  unarchive:
-    src: "https://github.com/BloodHoundAD/AzureHound/releases/download/rolling/azurehound-linux-amd64.zip"
-    dest: "/tmp/"
-    remote_src: yes
+  ansible.builtin.get_url:
+    url: "{{ azurehound_archive_url }}"
+    checksum: "sha256:{{ azurehound_archive_url }}.sha256"
+    dest: /opt/azurehound/azurehound.zip
+    mode: '0644'
+
+- name: Extract the AzureHound binary
+  ansible.builtin.unarchive:
+    src: /opt/azurehound/azurehound.zip
+    dest: /opt/azurehound
+    include:
+      - azurehound
+    remote_src: true
 
 - name: Install AzureHound
-  copy:
-    src: /tmp/azurehound
+  ansible.builtin.copy:
+    src: /opt/azurehound/azurehound
     dest: /usr/local/bin/azurehound
-    remote_src: yes
-    mode: "0755"
+    remote_src: true
+    mode: '0755'
 
-- name: Create a bloodhound directory if it does not exist
+- name: Create the BloodHound Compose directory
   ansible.builtin.file:
     path: "{{ bloodhound_directory }}"
     state: directory
     mode: '0755'
 
-- name: Get Bloodhound docker-compose file
-  get_url:
-    url: https://github.com/SpecterOps/BloodHound/blob/main/examples/docker-compose/docker-compose.yml
+- name: Download the pinned BloodHound Compose file
+  ansible.builtin.get_url:
+    url: "https://raw.githubusercontent.com/SpecterOps/BloodHound/{{ bloodhound_compose_revision }}/examples/docker-compose/docker-compose.yml"
     dest: "{{ bloodhound_directory }}/docker-compose.yml"
-    mode: '0755'
+    mode: '0644'
 
-- name: Pull bloodhound docker images
-  docker_image:
-    name: "{{ item  }}"
-    source: pull
-  with_items:
-    - docker.io/library/postgres:13.2
-    - docker.io/library/neo4j:4.4
-    - docker.io/specterops/bloodhound:latest
+- name: Validate the BloodHound Compose file and list its images
+  ansible.builtin.command:
+    argv:
+      - docker
+      - compose
+      - --file
+      - docker-compose.yml
+      - config
+      - --images
+    chdir: "{{ bloodhound_directory }}"
+  register: bloodhound_images
+  changed_when: false
+
+- name: Pull the images declared in the BloodHound Compose file
+  community.docker.docker_image_pull:
+    name: "{{ item }}"
+    pull: not_present
+  loop: "{{ bloodhound_images.stdout_lines | default([]) }}"
 
 - name: Install ROADtools
   ansible.builtin.pip:

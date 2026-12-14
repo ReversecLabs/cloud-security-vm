@@ -1,4 +1,10 @@
 bloodhound_directory: /opt/bloodhound
+bloodhound_compose_revision: "86dc31ccef637743158fdd1e96cb0d9a8b568b3a" # v9.11.0
+
+azurehound_architectures:
+  x86_64: amd64
+  aarch64: arm64
+azurehound_archive_url: "https://github.com/BloodHoundAD/AzureHound/releases/download/rolling/azurehound-linux-{{ azurehound_architectures[ansible_facts.architecture] }}.zip"
 
 roadrecon_install_location: /usr/local/bin/roadrecon
 roadtx_install_location: /usr/local/bin/roadtx

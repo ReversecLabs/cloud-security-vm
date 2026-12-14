@@ -9,6 +9,22 @@ auger_install_location: /usr/local/bin/auger
 icekube_install_location: /usr/local/bin/icekube
 kubehound_install_location: /usr/local/bin/kubehound
 
+kubernetes_release_architectures:
+  x86_64:
+    linux: amd64
+    archive: x86_64
+  aarch64:
+    linux: arm64
+    archive: arm64
+
+amicontained_version: v0.4.9
+amicontained_source_dir: "/opt/amicontained-{{ amicontained_version }}"
+amicontained_arm64_version: v0.4.5
+amicontained_arm64_checksum: sha256:d02c8188bc856029a1c83ed3f8e2e53bf97c7640ca0e205c2f76c1273647ce2a
+etcd_version: v3.7.4
+etcd_release_url: "https://github.com/etcd-io/etcd/releases/download/{{ etcd_version }}"
+etcd_release_name: "etcd-{{ etcd_version }}-linux-{{ kubernetes_release_architectures[ansible_facts.architecture].linux }}"
+
 kubernetes_apt_packages:
   - ca-certificates
   - gnupg
@@ -17,7 +33,7 @@ kubernetes_apt_packages:
   - libcap2-bin  # capsh
 
 kubernetes_docker_images:
-  - skybound/net-utils
+  - skybound/net-utils  # Published for Linux amd64 only.
   - neo4j:5
   - registry:2
   - ghcr.io/datadog/kubehound-graph:latest

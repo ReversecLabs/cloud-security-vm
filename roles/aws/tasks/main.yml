@@ -6,7 +6,7 @@
 
 - name: Download aws cli v2 installer
   unarchive:
-    src: "https://awscli.amazonaws.com/awscli-exe-linux-{{ ansible_architecture }}.zip"
+    src: "https://awscli.amazonaws.com/awscli-exe-linux-{{ ansible_facts.architecture }}.zip"
     dest: /tmp/
     remote_src: true
     creates: /tmp/aws
@@ -17,10 +17,13 @@
     cmd: /tmp/aws/install
     creates: /usr/local/bin/aws
 
-- name: Download aws-vault
-  get_url:
-    url: https://github.com/99designs/aws-vault/releases/download/{{aws_vault_version}}/aws-vault-linux-amd64
-    dest: /usr/bin/aws-vault
+- name: Install AWS Vault from ByteNess
+  ansible.builtin.get_url:
+    url: "{{ aws_vault_release_url }}/aws-vault-linux-{{ aws_release_architectures[ansible_facts.architecture].linux }}"
+    checksum: "sha256:{{ aws_vault_release_url }}/aws-vault_sha256_checksums.txt"
+    dest: "{{ aws_vault_install_location }}"
+    owner: root
+    group: root
     mode: '0755'
   become: yes
 
@@ -31,10 +34,37 @@
     virtualenv: "/opt/{{ item }}"
   with_items:
     - cartography
-    - checkov
     - cloudsplaining
-    - prowler
     - scoutsuite
+
+- name: Install uv in a dedicated virtual environment
+  ansible.builtin.pip:
+    name: "uv=={{ aws_uv_version }}"
+    virtualenv: /opt/aws-python-tools/uv
+
+- name: Install Python 3.13 for Checkov and Prowler
+  ansible.builtin.command:
+    argv:
+      - /opt/aws-python-tools/uv/bin/uv
+      - python
+      - install
+      - "3.13"
+      - --managed-python
+    creates: /opt/aws-python-tools/bin/python3.13
+  environment:
+    UV_PYTHON_INSTALL_DIR: /opt/aws-python-tools/python
+    UV_PYTHON_BIN_DIR: /opt/aws-python-tools/bin
+
+- name: Install pinned tools in Python 3.13 environments
+  ansible.builtin.pip:
+    name: "{{ item.name }}=={{ item.version }}"
+    virtualenv: "/opt/{{ item.name }}-py313"
+    virtualenv_command: /opt/aws-python-tools/bin/python3.13 -m venv
+  loop:
+    - name: checkov
+      version: "{{ checkov_version }}"
+    - name: prowler
+      version: "{{ prowler_version }}"
 
 - name: Install tools from GitHub
   ansible.builtin.pip:
@@ -81,9 +111,15 @@
     dest: "{{ item.dest }}"
     state: link
   with_items:
+    - src: /opt/cartography/bin/cartography
+      dest: /usr/local/bin/cartography
+    - src: /opt/cloudsplaining/bin/cloudsplaining
+      dest: /usr/local/bin/cloudsplaining
     - src: /opt/scoutsuite/bin/scout
       dest: "{{ scoutsuite_install_location }}"
-    - src: /opt/prowler/bin/prowler
+    - src: /opt/checkov-py313/bin/checkov
+      dest: "{{ checkov_install_location }}"
+    - src: /opt/prowler-py313/bin/prowler
       dest: "{{ prowler_install_location }}"
     - src: /opt/iamspy/bin/iamspy
       dest: "{{ iamspy_install_location }}"
@@ -92,38 +128,57 @@
     - src: /opt/pacu/bin/pacu
       dest: "{{ pacu_install_location }}"
 
-- name: Download cloudfox
-  unarchive:
-    src: "https://github.com/BishopFox/cloudfox/releases/download/{{ cloudfox_version }}/cloudfox-linux-amd64.zip"
-    dest: "{{ cloudfox_install_location }}"
+- name: Create the CloudFox extraction directory
+  ansible.builtin.file:
+    path: "/opt/cloudfox-{{ cloudfox_version }}"
+    state: directory
+    mode: '0755'
+
+- name: Download CloudFox
+  ansible.builtin.unarchive:
+    src: "https://github.com/BishopFox/cloudfox/releases/download/{{ cloudfox_version }}/cloudfox-linux-{{ aws_release_architectures[ansible_facts.architecture].linux }}.zip"
+    dest: "/opt/cloudfox-{{ cloudfox_version }}"
     include:
       - cloudfox/cloudfox
-    remote_src: yes
+    remote_src: true
+    creates: "/opt/cloudfox-{{ cloudfox_version }}/cloudfox/cloudfox"
+
+- name: Install the CloudFox binary
+  ansible.builtin.copy:
+    src: "/opt/cloudfox-{{ cloudfox_version }}/cloudfox/cloudfox"
+    dest: "{{ cloudfox_install_location }}/cloudfox"
+    remote_src: true
     owner: root
     group: root
     mode: '0755'
-    creates: "{{ cloudfox_install_location }}/cloudfox"
-    extra_opts:
-      - -j
-      - -d
-      - "{{ cloudfox_install_location }}"
 
-- name: Download Stratus Red Team
-  unarchive:
-    src: "  https://github.com/DataDog/stratus-red-team/releases/download/{{ stratus_red_team_version }}/stratus-red-team_Linux_x86_64.tar.gz"
-    dest: "{{ stratus_red_team_install_location }}"
+- name: Create the Stratus Red Team extraction directory
+  ansible.builtin.file:
+    path: "{{ stratus_release_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Download and verify Stratus Red Team
+  ansible.builtin.get_url:
+    url: "{{ stratus_release_url }}/{{ stratus_release_archive }}"
+    checksum: "sha256:{{ stratus_release_url }}/checksums.txt"
+    dest: "{{ stratus_release_dir }}/{{ stratus_release_archive }}"
+    mode: '0644'
+
+- name: Extract Stratus Red Team
+  ansible.builtin.unarchive:
+    src: "{{ stratus_release_dir }}/{{ stratus_release_archive }}"
+    dest: "{{ stratus_release_dir }}"
     include:
       - stratus
-    remote_src: yes
+    remote_src: true
+    creates: "{{ stratus_release_dir }}/stratus"
+
+- name: Install the Stratus Red Team binary
+  ansible.builtin.copy:
+    src: "{{ stratus_release_dir }}/stratus"
+    dest: "{{ stratus_red_team_install_location }}/stratus"
+    remote_src: true
     owner: root
     group: root
     mode: '0755'
-    creates: "{{ stratus_red_team_install_location }}/stratus"
-
-- name: Set cloudfox and straus red team permissions
-  ansible.builtin.file:
-    path: "{{ item }}"
-    mode: "0755"
-  with_items:
-    - "{{ cloudfox_install_location }}/cloudfox"
-    - "{{ stratus_red_team_install_location }}/stratus"

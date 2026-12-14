@@ -1,17 +1,33 @@
 ---
-aws_vault_install_location: /usr/local/bin/aws-vault
+aws_vault_install_location: /usr/bin/aws-vault
 iamspy_install_location: /usr/local/bin/iamspy
 iamgraph_install_location: /usr/local/bin/iamgraph
 pacu_install_location: /usr/local/bin/pacu
 pmapper_install_location: /usr/local/bin/pmapper
+checkov_install_location: /usr/local/bin/checkov
 prowler_install_location: /usr/local/bin/prowler
 scoutsuite_install_location: /usr/local/bin/scout
 cloudfox_install_location: /usr/local/bin/
 stratus_red_team_install_location: /usr/local/bin/
 
-aws_vault_version: v7.2.0
-cloudfox_version: v1.14.2
-stratus_red_team_version: v2.16.0
+aws_vault_version: v7.19.5
+aws_vault_release_url: "https://github.com/ByteNess/aws-vault/releases/download/{{ aws_vault_version }}"
+cloudfox_version: v2.0.5
+stratus_red_team_version: v2.38.2
+stratus_release_url: "https://github.com/DataDog/stratus-red-team/releases/download/{{ stratus_red_team_version }}"
+stratus_release_dir: "/opt/stratus-red-team-{{ stratus_red_team_version }}"
+stratus_release_archive: "stratus-red-team_Linux_{{ aws_release_architectures[ansible_facts.architecture].stratus }}.tar.gz"
+checkov_version: '3.4.15'
+prowler_version: '5.55.0'
+aws_uv_version: '0.13.8'
+
+aws_release_architectures:
+  x86_64:
+    linux: amd64
+    stratus: x86_64
+  aarch64:
+    linux: arm64
+    stratus: arm64
 
 other_python_tools: 
   - {name: enumerate-iam, repo: https://github.com/skybound1/enumerate-iam, script: enumerate-iam.py}

@@ -1,15 +1,19 @@
-- name: Add Cloud SDK apt repository key
-  apt_key:
-    url: https://packages.cloud.google.com/apt/doc/apt-key.gpg
-    state: "present"
+- name: Remove the previous Google Cloud repository entry
+  ansible.builtin.lineinfile:
+    path: /etc/apt/sources.list.d/packages_cloud_google_com_apt.list
+    regexp: '^deb\s+http://packages\.cloud\.google\.com/apt\s+cloud-sdk\s+main\s*$'
+    state: absent
 
-- name: Add Cloud SDK apt repository
-  apt_repository:
-    repo: "deb http://packages.cloud.google.com/apt cloud-sdk main"
-    state: "present"
+- name: Configure the Google Cloud CLI APT repository
+  ansible.builtin.deb822_repository:
+    name: google-cloud-cli
+    uris: https://packages.cloud.google.com/apt
+    suites: cloud-sdk
+    components: main
+    signed_by: https://packages.cloud.google.com/apt/doc/apt-key.gpg
 
-- name: Ensure Google Cloud SDK is installed
-  apt:
-    name: google-cloud-sdk
-    state: "present"
-    update_cache: "yes"
+- name: Install Google Cloud CLI
+  ansible.builtin.apt:
+    name: google-cloud-cli
+    state: present
+    update_cache: true

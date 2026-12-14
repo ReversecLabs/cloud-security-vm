@@ -9,6 +9,7 @@ packages:
   - python3-venv
   - python-is-python3
   - build-essential
+  - git
   - nmap
   - gnupg
   - ca-certificates

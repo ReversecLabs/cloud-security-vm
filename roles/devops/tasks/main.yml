@@ -5,8 +5,44 @@
     virtualenv: "/opt/{{ item }}"
   with_items: "{{ devops_pip_packages }}"
 
-- name: Pull docker images
-  docker_image:
+- name: Link detect-secrets
+  ansible.builtin.file:
+    src: /opt/detect-secrets/bin/detect-secrets
+    dest: /usr/local/bin/detect-secrets
+    state: link
+  when: "'detect-secrets' in devops_pip_packages"
+
+- name: Create the TruffleHog extraction directory
+  ansible.builtin.file:
+    path: "{{ trufflehog_release_dir }}"
+    state: directory
+    mode: '0755'
+
+- name: Download and verify TruffleHog
+  ansible.builtin.get_url:
+    url: "{{ trufflehog_release_url }}/{{ trufflehog_release_archive }}"
+    checksum: "sha256:{{ trufflehog_release_url }}/trufflehog_{{ trufflehog_version }}_checksums.txt"
+    dest: "{{ trufflehog_release_dir }}/{{ trufflehog_release_archive }}"
+    mode: '0644'
+
+- name: Extract the TruffleHog binary
+  ansible.builtin.unarchive:
+    src: "{{ trufflehog_release_dir }}/{{ trufflehog_release_archive }}"
+    dest: "{{ trufflehog_release_dir }}"
+    include:
+      - trufflehog
+    remote_src: true
+    creates: "{{ trufflehog_release_dir }}/trufflehog"
+    mode: '0755'
+
+- name: Link the upstream TruffleHog binary
+  ansible.builtin.file:
+    src: "{{ trufflehog_release_dir }}/trufflehog"
+    dest: "{{ trufflehog_install_location }}"
+    state: link
+
+- name: Pull DevOps Docker images
+  community.docker.docker_image_pull:
     name: "{{ item }}"
-    source: pull
-  with_items: "{{ devops_docker_images }}"
+    pull: not_present
+  loop: "{{ devops_docker_images }}"

@@ -1,6 +1,14 @@
 devops_pip_packages:
   - detect-secrets
-  - trufflehog
+
+trufflehog_version: '3.100.1'
+trufflehog_install_location: /usr/local/bin/trufflehog
+trufflehog_release_url: "https://github.com/trufflesecurity/trufflehog/releases/download/v{{ trufflehog_version }}"
+trufflehog_release_dir: "/opt/trufflehog-{{ trufflehog_version }}"
+trufflehog_architectures:
+  x86_64: amd64
+  aarch64: arm64
+trufflehog_release_archive: "trufflehog_{{ trufflehog_version }}_linux_{{ trufflehog_architectures[ansible_facts.architecture] }}.tar.gz"
 
 devops_docker_images:
   - aquasec/tfsec
